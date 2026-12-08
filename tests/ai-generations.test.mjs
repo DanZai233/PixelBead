@@ -12,12 +12,15 @@ test('AI generation archive and private admin access', async t => {
   const previousEnv = { ...process.env };
   process.env.MONGODB_URI = 'mongodb://test.invalid';
   process.env.PIXELBEAD_AI_API_KEY = 'test-key';
+  delete process.env.PIXELBEAD_AI_IMAGE_MODEL;
   process.env.ADMIN_PASSWORD = 'test-admin-password';
   process.env.ADMIN_USERNAME = 'admin';
   const records = [];
   const files = new Map();
   let upstreamCalls = 0;
   let upstreamStatus = 200;
+  let upstreamRequest;
+  let outputFormat;
   let malformedUpstream = false;
   let failUpload = false;
   const image = Buffer.from('test-image-bytes');
@@ -74,11 +77,12 @@ test('AI generation archive and private admin access', async t => {
   });
   mock.method(GridFSBucket.prototype, 'delete', async id => { files.delete(id.toString()); });
   mock.method(GridFSBucket.prototype, 'openDownloadStream', id => Readable.from([files.get(id.toString()).bytes]));
-  mock.method(globalThis, 'fetch', async () => {
+  mock.method(globalThis, 'fetch', async (_url, options) => {
     upstreamCalls++;
+    upstreamRequest = JSON.parse(options.body);
     return malformedUpstream
       ? new Response('not-json', { status: 502 })
-      : Response.json(upstreamStatus === 200 ? { data: [{ b64_json: image.toString('base64') }] }
+      : Response.json(upstreamStatus === 200 ? { data: [{ b64_json: image.toString('base64'), output_format: outputFormat }] }
         : { error: { message: 'quota exceeded' } }, { status: upstreamStatus });
   });
   t.after(() => {
@@ -119,6 +123,10 @@ test('AI generation archive and private admin access', async t => {
     await generate(request('POST', { prompt: '像素猫', referenceImage: dataUrl }), res);
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.imageDataUrl, dataUrl);
+    assert.equal(upstreamRequest.model, 'doubao-seedream-5-0-flash-260915');
+    assert.equal(upstreamRequest.image, dataUrl);
+    assert.equal(upstreamRequest.response_format, 'b64_json');
+    assert.equal('sequential_image_generation' in upstreamRequest, false);
     assert.equal(records[0].prompt, '像素猫');
     assert.equal(records[0].status, 'success');
     assert.equal(records[0].request.ip, '203.0.113.7');
@@ -150,12 +158,14 @@ test('AI generation archive and private admin access', async t => {
   });
   await t.test('marks archive failures while preserving generated result', async () => {
     failUpload = true;
+    outputFormat = 'jpeg';
     const res = response();
     await generate(request('POST', { prompt: 'storage-failure' }), res);
     assert.equal(res.statusCode, 200);
-    assert.equal(res.body.imageDataUrl, dataUrl);
+    assert.equal(res.body.imageDataUrl, `data:image/jpeg;base64,${image.toString('base64')}`);
     assert.equal(records.at(-1).status, 'archive_failed');
     failUpload = false;
+    outputFormat = undefined;
   });
   await t.test('requires valid, unexpired admin auth for list, image and deletion', async () => {
     for (const auth of [undefined, token(Date.now() - 100), token(Date.now() + 10000, 'wrong-secret')]) {

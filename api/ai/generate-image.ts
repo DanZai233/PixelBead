@@ -20,17 +20,17 @@ const IMG2IMG_DEFAULT =
   'Convert this image into a clean 1:1 pixel art composed of uniform square blocks. ' +
   'Use solid-filled pure color squares with no gaps, grid lines, or borders between pixels. ' +
   'Flat colors only, no gradients. Solid white background. Limited palette. Centered subject.';
+const DEFAULT_IMAGE_MODEL = 'doubao-seedream-5-0-flash-260915';
 
 interface SeedreamImageItem {
   b64_json?: string;
-  url?: string;
-  size?: string;
+  output_format?: string;
+  error?: { code?: string; message?: string };
 }
 
-function mapUpstreamError(error: unknown): string {
-  if (error && typeof error === 'object' && 'error' in error) {
-    const err = (error as { error?: { message?: string } }).error;
-    const message = err?.message?.toLowerCase() ?? '';
+function mapUpstreamError(err: SeedreamImageItem['error']): string {
+  if (err) {
+    const message = typeof err.message === 'string' ? err.message.toLowerCase() : '';
     if (message.includes('api key') || message.includes('unauthorized')) {
       return '服务鉴权失败';
     }
@@ -74,7 +74,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const apiKey = process.env.PIXELBEAD_AI_API_KEY;
   const baseUrl = (process.env.PIXELBEAD_AI_API_BASE || 'https://ark.cn-beijing.volces.com/api/v3').replace(/\/$/, '');
-  const model = process.env.PIXELBEAD_AI_IMAGE_MODEL || 'doubao-seedream-5-0-260128';
+  const model = process.env.PIXELBEAD_AI_IMAGE_MODEL?.trim() || DEFAULT_IMAGE_MODEL;
 
   if (!apiKey?.trim()) {
     return res.status(503).json({ error: '智能生成功能暂未开放' });
@@ -133,7 +133,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     model,
     size: '2K',
     response_format: 'b64_json',
-    sequential_image_generation: 'disabled',
     watermark: false,
   };
 
@@ -167,17 +166,27 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return await fail('生成服务暂时不可用，请稍后重试');
     }
 
-    if (!upstream.ok) {
-      return await fail(mapUpstreamError(data));
+    const firstImage = data?.data?.[0];
+    const upstreamError = data?.error ?? firstImage?.error;
+    if (!upstream.ok || upstreamError) {
+      const code = upstreamError?.code;
+      console.warn('Image provider rejected generation', {
+        model,
+        status: upstream.status,
+        code: typeof code === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(code) ? code : undefined,
+      });
+      return await fail(mapUpstreamError(upstreamError));
     }
 
-    const firstImage = data.data?.[0];
-    let b64Json = firstImage?.b64_json ?? data.output?.b64_json;
+    const b64Json = firstImage?.b64_json ?? data?.output?.b64_json;
     if (!b64Json) {
       return await fail('未获取到图像，请重试');
     }
 
-    const imageDataUrl = `data:image/png;base64,${b64Json}`;
+    const contentType = firstImage?.output_format === 'jpeg' || b64Json.startsWith('/9j/')
+      ? 'image/jpeg'
+      : 'image/png';
+    const imageDataUrl = `data:${contentType};base64,${b64Json}`;
     let imageId: ObjectId | undefined;
     try {
       imageId = await storeImage(db, imageDataUrl, `${recordId}-generated`);
