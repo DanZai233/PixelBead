@@ -9,17 +9,15 @@ import type { Db, ObjectId } from 'mongodb';
  *   PIXELBEAD_AI_API_BASE     — 可选，不填则使用代码内默认基地址
  *   PIXELBEAD_AI_IMAGE_MODEL  — 可选，不填则使用代码内默认模型 ID
  */
-const PIXEL_ART_STYLE =
-  'Pixel art composed of uniform square blocks of identical size. ' +
-  'Pixels are solid-filled pure color squares with no gaps, no grid lines, no borders, ' +
-  'and no separators between them. Pixels sit flush against each other. ' +
-  'Clean flat colors, no gradients, no shading. ' +
-  'Limited color palette, vibrant and bright. ' +
-  'Solid plain white background. Centered subject.';
-const IMG2IMG_DEFAULT =
-  'Convert this image into a clean 1:1 pixel art composed of uniform square blocks. ' +
-  'Use solid-filled pure color squares with no gaps, grid lines, or borders between pixels. ' +
-  'Flat colors only, no gradients. Solid white background. Limited palette. Centered subject.';
+const BEAD_PATTERN_STYLE = [
+  '输出一张适合转换成拼豆图纸的 1:1 平面像素画。',
+  '用等大的正方形像素对齐在同一网格上，每格一种纯色，色块紧贴。',
+  '用少量区分明显的颜色和连续的大色块，保留最有辨识度的细节，简化纹理、细线和零散小点。',
+  '主体居中、完整入画，四周留少量空白。背景默认纯白，若描述指定背景，则用简洁的平涂色块表现。',
+  '保持边缘清晰，浅色主体的外缘应与背景分明。避免渐变、阴影、网格线、豆孔和立体光泽。只在描述有要求时添加文字。',
+].join('\n');
+const REFERENCE_IMAGE_INSTRUCTION =
+  '把参考图转换成拼豆像素画。按用户描述修改指定内容，保留其余主体的辨识特征、姿态和主色。';
 const DEFAULT_IMAGE_MODEL = 'doubao-seedream-5-0-flash-260915';
 
 interface SeedreamImageItem {
@@ -134,14 +132,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     size: '2K',
     response_format: 'b64_json',
     watermark: false,
+    prompt: [
+      referenceImage ? REFERENCE_IMAGE_INSTRUCTION : '根据用户描述创作拼豆像素画。',
+      ...(prompt ? [`用户描述：${prompt}`] : []),
+      BEAD_PATTERN_STYLE,
+    ].join('\n'),
   };
 
-  if (referenceImage) {
-    requestBody.image = referenceImage;
-    requestBody.prompt = prompt || IMG2IMG_DEFAULT;
-  } else {
-    requestBody.prompt = `A 1:1 square pixel art of ${prompt}. ${PIXEL_ART_STYLE}`;
-  }
+  if (referenceImage) requestBody.image = referenceImage;
 
   try {
     const upstream = await fetch(`${baseUrl}/images/generations`, {

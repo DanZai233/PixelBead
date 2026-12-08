@@ -120,14 +120,17 @@ test('AI generation archive and private admin access', async t => {
 
   await t.test('stores prompt, reference, output, server IP and device headers', async () => {
     const res = response();
-    await generate(request('POST', { prompt: '像素猫', referenceImage: dataUrl }), res);
+    await generate(request('POST', { prompt: '把猫的围巾改成蓝色', referenceImage: dataUrl }), res);
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.imageDataUrl, dataUrl);
     assert.equal(upstreamRequest.model, 'doubao-seedream-5-0-flash-260915');
     assert.equal(upstreamRequest.image, dataUrl);
     assert.equal(upstreamRequest.response_format, 'b64_json');
     assert.equal('sequential_image_generation' in upstreamRequest, false);
-    assert.equal(records[0].prompt, '像素猫');
+    assert.match(upstreamRequest.prompt, /用户描述：把猫的围巾改成蓝色/);
+    assert.match(upstreamRequest.prompt, /保留其余主体的辨识特征、姿态和主色/);
+    assert.match(upstreamRequest.prompt, /每格一种纯色/);
+    assert.equal(records[0].prompt, '把猫的围巾改成蓝色');
     assert.equal(records[0].status, 'success');
     assert.equal(records[0].request.ip, '203.0.113.7');
     assert.match(records[0].request.userAgent, /iPhone/);
@@ -231,5 +234,17 @@ test('AI generation archive and private admin access', async t => {
     const cleaned = response();
     await admin(request('DELETE', {}, { id: _id.toString() }, token()), cleaned);
     assert.equal(cleaned.statusCode, 200);
+  });
+  await t.test('adds the same bead pattern instructions to text and reference-only requests', async () => {
+    await generate(request('POST', { prompt: '盘着尾巴的橘猫' }), response());
+    assert.match(upstreamRequest.prompt, /用户描述：盘着尾巴的橘猫/);
+    assert.match(upstreamRequest.prompt, /每格一种纯色/);
+    assert.equal('image' in upstreamRequest, false);
+
+    await generate(request('POST', { referenceImage: dataUrl }), response());
+    assert.match(upstreamRequest.prompt, /把参考图转换成拼豆像素画/);
+    assert.match(upstreamRequest.prompt, /每格一种纯色/);
+    assert.doesNotMatch(upstreamRequest.prompt, /用户描述：/);
+    assert.equal(upstreamRequest.image, dataUrl);
   });
 });
